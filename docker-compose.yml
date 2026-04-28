@@ -1,0 +1,100 @@
+services:
+
+  # ─── Laravel (PHP-FPM) ────────────────────────────────────────
+  backend:
+    build:
+      context: .
+      dockerfile: docker/php/Dockerfile
+    container_name: laravel_app
+    restart: unless-stopped
+    volumes:
+      # monta o código local no container — mudanças refletem em tempo real
+      - ./backend:/var/www/backend
+      # ignora o vendor local (usa o do container)
+      - /var/www/backend/vendor
+    environment:
+      - APP_ENV=local
+      - APP_KEY=${APP_KEY}
+    networks:
+      - app_network
+    depends_on:
+      mysql:
+        condition: service_healthy   # espera o MySQL estar pronto
+      redis:
+        condition: service_started
+
+  # ─── Nginx ────────────────────────────────────────────────────
+  nginx:
+    image: nginx:alpine
+    container_name: laravel_nginx
+    restart: unless-stopped
+    ports:
+      - "8000:80"    # acesse em http://localhost:8000
+    volumes:
+      - ./backend:/var/www/backend
+      - ./docker/nginx/default.conf:/etc/nginx/conf.d/default.conf
+    networks:
+      - app_network
+    depends_on:
+      - backend
+
+  # ─── MySQL ────────────────────────────────────────────────────
+  mysql:
+    image: mysql:8.0
+    container_name: laravel_mysql
+    restart: unless-stopped
+    ports:
+      - "3306:3306"   # acesse com TablePlus/DBeaver em localhost:3306
+    environment:
+      MYSQL_DATABASE:      ${DB_DATABASE}
+      MYSQL_USER:          ${DB_USERNAME}
+      MYSQL_PASSWORD:      ${DB_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      # persiste os dados do banco mesmo após docker compose down
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - app_network
+
+  # ─── Redis ────────────────────────────────────────────────────
+  redis:
+    image: redis:alpine
+    container_name: laravel_redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    networks:
+      - app_network
+
+  # ─── Next.js ──────────────────────────────────────────────────
+  frontend:
+    image: node:20-alpine
+    container_name: nextjs_app
+    restart: unless-stopped
+    working_dir: /app
+    ports:
+      - "3000:3000"   # acesse em http://localhost:3000
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules   # ignora o node_modules local
+    environment:
+      - NEXT_PUBLIC_API_URL=http://localhost:8000/api
+    command: sh -c "npm install && npm run dev"
+    networks:
+      - app_network
+    depends_on:
+      - backend
+
+# ─── Volumes persistentes ──────────────────────────────────────
+volumes:
+  mysql_data:
+
+# ─── Rede interna ─────────────────────────────────────────────
+networks:
+  app_network:
+    driver: bridge
